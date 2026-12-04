@@ -4,13 +4,17 @@ import { newsCardFactory } from "../components/news-card";
 import { getLatestVersions } from "../utils/news-homepage-api";
 import { getVersionColor } from "../utils/version-info";
 import { RepeatButtonFactory } from "../components/repeat-button";
+import { createHomeUpdateBanner } from "../components/home-update-banner";
+import type { Updater } from "../utils/updater";
 
-export function createNewsWidget(api: ExtensionFactoryApi) {
+export function createNewsWidget(api: ExtensionFactoryApi, updater: Updater) {
   const React = api.React;
   const { Alert, AlertIcon, AlertTitle, AlertDescription, Center, IconButton, VStack, Skeleton } = api.ChakraUI;
   const NewsCard = newsCardFactory(api);
   const RepeatButton = RepeatButtonFactory(api);
-  return function NewsWidget() {
+  const HomeUpdateBanner = createHomeUpdateBanner(api, updater);
+
+  function NewsContent() {
     const [versionData, setVersionData] = React.useState(
       null as Record<string, unknown> | null,
     );
@@ -116,5 +120,14 @@ export function createNewsWidget(api: ExtensionFactoryApi) {
         </VStack>
       );
     }
+  }
+
+  return function NewsWidget() {
+    return (
+      <>
+        <HomeUpdateBanner />
+        <NewsContent />
+      </>
+    );
   };
 }

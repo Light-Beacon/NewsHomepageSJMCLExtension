@@ -3,6 +3,7 @@ import { createMcVersionDetailPage } from "./pages/mc-version-detail";
 import { createSettingsPage } from "./pages/settings-page";
 import { createNewsWidget } from "./widgets/news";
 import { createConsoleWidget } from "./widgets/console";
+import { createUpdater } from "./utils/updater";
 
 const debugMode = false;
 
@@ -19,11 +20,12 @@ const debugMode = false;
 
   window.registerExtension(factory, token);
 })(function createExtension(api: ExtensionFactoryApi) {
+  const updater = createUpdater(api);
   const newsWidget = {
         title: "新闻主页",
         icon: api.resolveAssetUrl("assets/icons/news.png"),
         description: "提供最新的 Minecraft 中文新闻",
-        Component: createNewsWidget(api),
+        Component: createNewsWidget(api, updater),
         defaultWidth: 420,
         minWidth: 400,
         key: "news-homepage-widget",
@@ -44,7 +46,7 @@ const debugMode = false;
   return {
     homeWidgets: widgets,
     settingsPage: {
-      Component: createSettingsPage(api),
+      Component: createSettingsPage(api, updater),
     },
     pages: [
       {

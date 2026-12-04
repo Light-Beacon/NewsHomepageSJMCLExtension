@@ -3,6 +3,7 @@ import type { ExtensionFactoryApi } from "../types/sjmcl";
 declare const __EXT_VERSION__: string;
 
 const UPDATE_API_URL = "https://sjmclapi.bugjump.net/releases/latest";
+const RELEASE_TAG_URL = "https://github.com/Light-Beacon/NewsHomepageSJMCLExtension/releases/tag/";
 const CURRENT_VERSION = __EXT_VERSION__;
 
 export function getExtensionVersion(){
@@ -14,6 +15,7 @@ export interface VersionInfo {
     publishTime: string,
     updateLog: string,
     downloadUrl: string | null,
+    releaseUrl: string,
 }
 
 export type UpdateState =
@@ -22,7 +24,7 @@ export type UpdateState =
 	| { kind: "latest"; version: VersionInfo }
 	| { kind: "update"; version: VersionInfo }
     | { kind: "developing"; version: VersionInfo }
-    | { kind: "updating"; version: VersionInfo };
+    | { kind: "updating"; version: VersionInfo; from: "update" | "developing" };
 
 
 function normalizeVersion(value: unknown): string {
@@ -39,21 +41,18 @@ function resolveVersion(payload: unknown): VersionInfo {
         throw Error("无法解析版本")
     }
     const record = payload as Record<string, unknown>;
-    const assets = record.assets as Array<Record<string, unknown>>
-    let downloadUrl: string | null = null
-    if (assets && assets.length > 0) {
-        for (const asset of assets) {
-            if( String(asset.name).endsWith('.sjmclx' )){
-                downloadUrl = String(asset.browser_download_url)
-                break
-            }
-        }
-    }
+    const id = normalizeVersion(record.tag_name);
+    if (!id) throw Error("无法解析版本名称");
+    const asset = Array.isArray(record.assets) && record.assets.find(
+        (entry) => typeof entry?.name === "string" && entry.name.endsWith(".sjmclx") &&
+            typeof entry.browser_download_url === "string" && entry.browser_download_url
+    );
     return {
-        id: normalizeVersion(record.tag_name),
+        id,
         publishTime: String(record.published_at),
-        downloadUrl: downloadUrl,
-        updateLog: String(record.body)
+        downloadUrl: asset ? asset.browser_download_url : null,
+        updateLog: String(record.body),
+        releaseUrl: RELEASE_TAG_URL + encodeURIComponent(String(record.tag_name).trim()),
     }
 }
 
@@ -87,38 +86,118 @@ function isNewerVersion(remoteVersion: string, currentVersion: string): boolean 
     return false;
 }
 
-var cachedLatestVersion: VersionInfo | null = null
+interface UpdatePreferences {
+    notifyOnHome: boolean;
+    skippedVersions: string[];
+}
 
-export async function checkForUpdates(api: ExtensionFactoryApi, setState:any, useCache = false) {
-    setState({ kind: "checking" });
-    const host = api.getHostContext();
+function readPreferences(key: string): UpdatePreferences {
     try {
-        if (!cachedLatestVersion || useCache){
-            const responseText = await host.actions.requestText(UPDATE_API_URL);
-            const payload = JSON.parse(responseText) as unknown;
-            cachedLatestVersion = resolveVersion(payload);
-        }
-        const latestVersion = cachedLatestVersion
-        
-        if (!latestVersion) {
-            throw new Error("无法解析最新版本号");
-        }
-
-        if (isNewerVersion(latestVersion.id, CURRENT_VERSION)) {
-            setState({ kind: "update", version: latestVersion });
-            return;
-        }
-
-        if (isNewerVersion(CURRENT_VERSION, latestVersion.id, )) {
-            setState({ kind: "developing", version: latestVersion });
-            return;
-        }
-
-        setState({ kind: "latest", version: latestVersion });
-    } catch (error) {
-        setState({
-            kind: "error",
-            message: error instanceof Error ? error.message : "未知错误: " + String(error),
-        });
+        const saved = JSON.parse(window.localStorage.getItem(key) ?? "null");
+        return {
+            notifyOnHome: saved?.notifyOnHome !== false,
+            skippedVersions: Array.isArray(saved?.skippedVersions)
+                ? saved.skippedVersions.filter((id: unknown) => typeof id === "string")
+                : [],
+        };
+    } catch {
+        return { notifyOnHome: true, skippedVersions: [] };
     }
 }
+
+interface UpdateSnapshot {
+    state: UpdateState;
+    preferences: UpdatePreferences;
+    preferencesError: string | null;
+    installError: string | null;
+}
+
+export function createUpdater(api: ExtensionFactoryApi) {
+    const { actions } = api.getHostContext();
+    const preferencesKey = api.identifier + ":update-preferences";
+    const listeners = new Set<() => void>();
+    let snapshot: UpdateSnapshot = {
+        state: { kind: "checking" },
+        preferences: readPreferences(preferencesKey),
+        preferencesError: null,
+        installError: null,
+    };
+
+    function publish(changes: Partial<UpdateSnapshot>) {
+        snapshot = { ...snapshot, ...changes };
+        listeners.forEach((listener) => listener());
+    }
+
+    function subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+    }
+
+    function getSnapshot() {
+        return snapshot;
+    }
+
+    function useUpdate() {
+        return api.React.useSyncExternalStore(subscribe, getSnapshot) as UpdateSnapshot;
+    }
+
+    function savePreferences(changes: Partial<UpdatePreferences>) {
+        const preferences = { ...snapshot.preferences, ...changes };
+        try {
+            window.localStorage.setItem(preferencesKey, JSON.stringify(preferences));
+            publish({ preferences, preferencesError: null });
+        } catch {
+            publish({ preferencesError: "无法保存更新提示设置" });
+        }
+    }
+
+    async function check() {
+        publish({ state: { kind: "checking" }, installError: null });
+        try {
+            const response = await actions.requestText(UPDATE_API_URL);
+            const version = resolveVersion(JSON.parse(response));
+            const kind = isNewerVersion(version.id, CURRENT_VERSION) ? "update"
+                : isNewerVersion(CURRENT_VERSION, version.id) ? "developing" : "latest";
+            publish({ state: { kind, version } });
+        } catch (error) {
+            publish({ state: { kind: "error", message: error instanceof Error ? error.message : String(error) } });
+        }
+    }
+
+    function canInstall(version: VersionInfo) {
+        return Boolean(actions.updateSelf && version.downloadUrl);
+    }
+
+    async function install() {
+        const { state } = snapshot;
+        if (state.kind !== "update" && state.kind !== "developing") return;
+        const { version } = state;
+        if (!actions.updateSelf || !version.downloadUrl) return;
+
+        publish({ state: { kind: "updating", version, from: state.kind }, installError: null });
+        try {
+            await actions.updateSelf(version.downloadUrl, version.id);
+            publish({ state });
+        } catch (error) {
+            publish({ state, installError: "更新失败：" + (error instanceof Error ? error.message : String(error)) });
+        }
+    }
+
+    void check();
+
+    return {
+        useUpdate,
+        check,
+        canInstall,
+        install,
+        savePreferences,
+        skipVersion(id: string) {
+            const { skippedVersions } = snapshot.preferences;
+            if (!skippedVersions.includes(id)) {
+                savePreferences({ skippedVersions: [...skippedVersions, id] });
+            }
+        },
+    };
+}
+
+export type Updater = ReturnType<typeof createUpdater>;

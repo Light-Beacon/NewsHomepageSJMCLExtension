@@ -49,6 +49,7 @@ export interface ExtensionAbilityActions {
   ) => Promise<T>;
   logger: Record<string, (...args: any[]) => void>;
   reloadSelf: () => void;
+  updateSelf?: (src: string, newVersion: string) => Promise<void>;
 }
 
 export interface ExtensionAbilityState {

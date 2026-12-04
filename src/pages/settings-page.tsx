@@ -4,10 +4,11 @@ import { footerFactory } from "../components/footer";
 import { clearCache } from "../utils/news-homepage-api";
 import { createUpdateCheckCard } from "../components/update-check-card";
 import { getExtensionVersion } from "../utils/updater";
+import type { Updater } from "../utils/updater";
 
 
-export function createSettingsPage(api: ExtensionFactoryApi) {
-  const UpdateCheckCard = createUpdateCheckCard(api);
+export function createSettingsPage(api: ExtensionFactoryApi, updater: Updater) {
+  const UpdateCheckCard = createUpdateCheckCard(api, updater);
   const React = api.React;
   const {
     Box,
@@ -21,12 +22,14 @@ export function createSettingsPage(api: ExtensionFactoryApi) {
     AlertTitle,
     AlertDescription,
     Card,
+    Checkbox,
     Wrap,
     WrapItem,
   } = api.ChakraUI;
   const Footer = footerFactory(api);
 
   return function SettingsPage() {
+    const { preferences, preferencesError } = updater.useUpdate();
     const hostData = api.useHostData();
     const host = api.getHostContext();
     const launcherVersion = hostData.config.basicInfo.launcherVersion;
@@ -60,6 +63,15 @@ export function createSettingsPage(api: ExtensionFactoryApi) {
                 <Text fontSize="lg" fontWeight="bold">
                   插件设置
                 </Text>
+                <Checkbox
+                  isChecked={preferences.notifyOnHome}
+                  onChange={(event: { target: { checked: boolean } }) =>
+                    updater.savePreferences({ notifyOnHome: event.target.checked })
+                  }
+                >
+                  在有版本更新时在主界面提示我
+                </Checkbox>
+                {preferencesError && <Text role="alert">{preferencesError}</Text>}
                 <Wrap spacing='10px'>
                   <WrapItem>
                     <Button size= "sm"
