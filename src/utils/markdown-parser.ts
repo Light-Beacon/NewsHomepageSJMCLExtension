@@ -46,6 +46,8 @@ interface ListFrame {
 	container: ListNode[];
 }
 
+const LIST_LINE_PATTERN = /^(\s*)([-*]|\d+\.)\s+(.+)$/;
+
 function toSafeUrl(url: string): string {
 	if (/^\s*javascript:/i.test(url)) {
 		return "#";
@@ -95,7 +97,7 @@ function parseInlineMarkdown(raw: string): InlineNode[] {
 function parseListLine(
 	line: string
 ): { indent: number; kind: ListKind; content: InlineNode[] } | null {
-	const match = line.match(/^(\s*)([-*]|\d+\.)\s+(.+)$/);
+	const match = line.match(LIST_LINE_PATTERN);
 	if (!match) {
 		return null;
 	}
@@ -288,7 +290,7 @@ const BLOCK_PARSERS: BlockParser[] = [
 	},
 	{
 		name: "list",
-		test: (state) => /^(\s*)([-*]|\d+\.)\s+/.test(state.lines[state.index]),
+		test: (state) => LIST_LINE_PATTERN.test(state.lines[state.index]),
 		parse: parseListBlock,
 	},
 	{
@@ -298,9 +300,42 @@ const BLOCK_PARSERS: BlockParser[] = [
 	},
 ];
 
+function splitMarkdownLines(markdown: string): string[] {
+	// Match code before comments so that comment examples remain visible.
+	const tokens = /^```[^\r\n]*(?:\r?\n(?!```)[^\r\n]*)*(?:\r?\n```[^\r\n]*)?|`[^`\r\n]+`|(\\?<!--[\s\S]*?-->)|(\r?\n)/gm;
+	const lines: string[] = [];
+	let line = "";
+	let removedComment = false;
+	let lastIndex = 0;
+
+	let match: RegExpExecArray | null;
+	while ((match = tokens.exec(markdown))) {
+		line += markdown.slice(lastIndex, match.index);
+		lastIndex = tokens.lastIndex;
+
+		if (match[1]) {
+			removedComment = true;
+		} else if (match[2]) {
+			if (!removedComment || line.trim()) {
+				lines.push(line);
+			}
+			line = "";
+			removedComment = false;
+		} else {
+			line += match[0];
+		}
+	}
+
+	line += markdown.slice(lastIndex);
+	if (!removedComment || line.trim()) {
+		lines.push(line);
+	}
+	return lines.flatMap((line) => line.split(/\r?\n/));
+}
+
 function parseBlocks(markdown: string): BlockNode[] {
 	const state: ParseState = {
-		lines: markdown.split(/\r?\n/),
+		lines: splitMarkdownLines(markdown),
 		index: 0,
 	};
 	const blocks: BlockNode[] = [];
